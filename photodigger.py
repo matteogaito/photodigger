@@ -1,5 +1,6 @@
 #!/usr/bin/env python3
 
+import sys
 import argparse
 import pathlib
 from re import I
@@ -31,7 +32,7 @@ subparsers = parser.add_subparsers(dest='command')
 
 copy_cmd = subparsers.add_parser('copy', help='Copy to Local')
 copy_cmd.add_argument( '--sourcedir', help='Set the dir to read', required=True, type=pathlib.Path)
-copy_cmd.add_argument( '--destdir', help='Set the destination dir of files', required=True, type=pathlib.Path)
+copy_cmd.add_argument( '--destdir', action='extend', nargs='+', help='Set the destination dir of files', required=True, type=pathlib.Path)
 
 archive_cmd = subparsers.add_parser('archive', help='archive jpg or raws')
 archive_cmd.add_argument( '--sourcedir', help='Set the dir to read', required=True, type=pathlib.Path)
@@ -52,17 +53,12 @@ if args.command is None:
     exit()
 
 try:
-   args.destdir.mkdir(parents=True, exist_ok=True)
-except:
-    logging.error("Failed to create dir")
+    for d in args.destdir:
+        d.mkdir(parents=True, exist_ok=True)
+except Exception as e:
+    logging.error("Failed to create destdir with error {}".format(e))
 
 if args.command == "copy":
-    try:
-       args.destdir. mkdir(parents=True, exist_ok=True)
-    except:
-        logging.error("Failed to create dir")
-        raise
-
     for f in args.sourcedir.rglob('*'):
         file_ext = (f.suffix).upper()
         if file_ext in raws:
@@ -80,15 +76,19 @@ if args.command == "copy":
                     raise
 
             newfilename = "{}_{}{}".format(createdate, file_identifier, file_ext)
-            destination_file = args.destdir / newfilename
 
-            logging.debug("file: {}, ext: {}, createdate: {}, file_identifier: {}".format(f, file_ext, createdate, file_identifier))
-            logging.debug("destination file: {}".format(destination_file))
 
             try:
-                shutil.copy(f, destination_file)
+                for d in args.destdir:
+                    destination_file = d / newfilename
+
+                    logging.debug("file: {}, ext: {}, createdate: {}, file_identifier: {}".format(f, file_ext, createdate, file_identifier))
+                    logging.debug("destination file: {}".format(destination_file))
+
+                    shutil.copy(f, destination_file)
+                    logging.info("File {} copied to {}".format(f, destination_file))
+
                 f.rename(f.with_suffix('.copied'))
-                logging.info("File {} copied to {}".format(f, destination_file))
             except Exception as e:
                 logging.error("Error copying {}: {}".format(f, e))
 
@@ -96,9 +96,12 @@ if args.command == "copy":
         file_ext = (v.suffix).upper()
         if file_ext in videos:
             try:
-                shutil.copy(v, args.destdir )
+
+                for d in args.destdir:
+                    shutil.copy(v, d )
+                    logging.info("File {} copied to {}".format(v, d ))
+
                 v.rename(v.with_suffix('.copied'))
-                logging.info("File {} copied to {}".format(v, args.destdir ))
             except Exception as e:
                 logging.error("Error copying {}: {}".format(v,e))
 
