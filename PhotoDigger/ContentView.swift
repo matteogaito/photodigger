@@ -69,6 +69,7 @@ enum SidebarItem: Hashable, Identifiable, CaseIterable {
 
 struct ContentView: View {
     @Environment(LogStore.self) private var logStore
+    @Environment(FileAccessStore.self) private var fileAccessStore
     @State private var selection: SidebarItem? = .feature(.importByDate)
 
     var body: some View {
@@ -89,6 +90,7 @@ struct ContentView: View {
         }
         .task {
             logStore.log("Avvio di PhotoDigger")
+            fileAccessStore.restoreAll()
         }
     }
 }

@@ -6,5 +6,9 @@
 	<true/>
 	<key>com.apple.security.files.user-selected.read-write</key>
 	<true/>
+	<!-- The app will execute the user-selected ExifTool binary (fixExifDate),
+	     which the sandbox blocks without this temporary exception. -->
+	<key>com.apple.security.temporary-exception.files.user-selected.executable</key>
+	<true/>
 </dict>
 </plist>
