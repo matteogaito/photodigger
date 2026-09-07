@@ -95,23 +95,196 @@ struct ContentView: View {
     }
 }
 
-/// Concise non-operational placeholder for one workflow. The real
-/// destination content lands in later tasks.
-struct FeaturePlaceholder: View {
+/// Shared presentation for every workflow: preview rows, explicit
+/// confirmation, per-file result rows, and a visible log.
+/// All mutation-safety decisions are made by `OperationRunner` in Core;
+/// this view only renders state and reports the outcome.
+struct OperationFlowView: View {
+    let title: String
+    let preview: OperationPreview
+    let mutate: ([OperationPreviewItem]) throws -> [FileResult]
+
     @Environment(LogStore.self) private var logStore
-    let feature: Feature
+    @State private var runner: OperationRunner?
+    @State private var runnerToken: String?
+    @State private var outcome: OperationOutcome?
 
     var body: some View {
-        VStack(spacing: 12) {
-            Label(feature.title, systemImage: feature.systemImage)
-                .font(.title2)
-            Text("Funzionalità in costruzione.")
-                .foregroundStyle(.secondary)
-            Button("Prova") { logStore.log("«\(feature.title)» non è ancora operativo") }
+        VStack(alignment: .leading, spacing: 16) {
+            Text(title).font(.title2)
+
+            // Anteprima: what will change, before anything is allowed to.
+            VStack(alignment: .leading, spacing: 4) {
+                Text("Anteprima").font(.headline)
+                if preview.items.isEmpty {
+                    Text("Nessuna modifica da mostrare.").foregroundStyle(.secondary)
+                } else {
+                    ForEach(preview.items) { item in
+                        HStack(alignment: .top, spacing: 8) {
+                            Text(item.action)
+                                .font(.caption.weight(.semibold))
+                                .padding(.horizontal, 6)
+                                .padding(.vertical, 2)
+                                .background(.quaternary, in: RoundedRectangle(cornerRadius: 4))
+                            Text(item.path)
+                                .textSelection(.enabled)
+                        }
+                    }
+                }
+            }
+
+            // Conferma esplicita: the only way in is an accepted, matching,
+            // unconsumed confirmation — enforced by the runner, not here.
+            if outcome == nil {
+                HStack {
+                    Button("Conferma") { run() }
+                        .buttonStyle(.borderedProminent)
+                    Button("Annulla") { cancel() }
+                        .buttonStyle(.bordered)
+                }
+            }
+
+            // Risultati per file, when a run happened.
+            if let results = outcome?.results {
+                VStack(alignment: .leading, spacing: 4) {
+                    Text("Risultati").font(.headline)
+                    ForEach(results) { result in
+                        HStack(alignment: .top, spacing: 8) {
+                            Text(icon(for: result.outcome))
+                                .foregroundStyle(color(for: result.outcome))
+                            VStack(alignment: .leading, spacing: 0) {
+                                Text(result.item.path).lineLimit(1)
+                                Text(detail(for: result.outcome))
+                                    .font(.caption)
+                                    .foregroundStyle(.secondary)
+                            }
+                        }
+                    }
+                }
+            } else if case let .rejected(reason) = outcome?.status {
+                Text(rejectionText(reason))
+                    .foregroundStyle(.secondary)
+            }
+
+            Spacer(minLength: 0)
+
+            // Registro visibile: timestamped, non-sensitive lines.
+            VStack(alignment: .leading, spacing: 4) {
+                Text("Registro").font(.headline)
+                ForEach(logStore.messages.suffix(8)) { message in
+                    HStack(alignment: .top) {
+                        Text(message.timestamp, style: .time)
+                            .monospacedDigit()
+                            .foregroundStyle(.secondary)
+                        Text(message.message)
+                    }
+                    .font(.caption)
+                }
+            }
         }
         .padding(24)
         .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .top)
+    }
+
+    /// The runner persists for the life of the flow so confirmations stay
+    /// single-use; it is recreated if the preview changes. Called only from
+    /// event handlers, so mutating state here is safe.
+    private var activeRunner: OperationRunner {
+        let token = preview.token.value
+        if let runner, runnerToken == token {
+            return runner
+        }
+        let fresh = OperationRunner(log: { logStore.log($0) }) { _, _, apply in
+            try apply { items in try self.mutate(items) }
+        }
+        runner = fresh
+        runnerToken = token
+        return fresh
+    }
+
+    private func run() {
+        let r = activeRunner
+        // The user's explicit acceptance of exactly this preview.
+        let confirmation = r.issueConfirmation(for: preview).accepted()
+        do {
+            outcome = try r.run(preview: preview, confirmation: confirmation)
+        } catch {
+            logStore.log("Errore durante l'esecuzione: \(error.localizedDescription)")
+        }
+    }
+
+    private func cancel() {
+        do {
+            // No confirmation provided: the runner refuses, with its own log line.
+            outcome = try activeRunner.run(preview: preview, confirmation: nil)
+        } catch {
+            logStore.log("Errore durante l'annullamento: \(error.localizedDescription)")
+        }
+    }
+
+    private func icon(for outcome: FileOutcome) -> String {
+        switch outcome {
+        case .succeeded: "checkmark.circle.fill"
+        case .failed: "xmark.circle.fill"
+        case .skipped: "forward.circle.fill"
+        }
+    }
+
+    private func color(for outcome: FileOutcome) -> Color {
+        switch outcome {
+        case .succeeded: .green
+        case .failed: .red
+        case .skipped: .orange
+        }
+    }
+
+    private func detail(for outcome: FileOutcome) -> String {
+        switch outcome {
+        case .succeeded: "Completato"
+        case .failed(let reason): "Fallito — \(reason)"
+        case .skipped(let reason): "Saltato — \(reason)"
+        }
+    }
+
+    private func rejectionText(_ reason: OperationStatus.RejectionReason) -> String {
+        switch reason {
+        case .missingConfirmation: "Operazione non eseguita: conferma mancante."
+        case .cancelled: "Operazione annullata dall'utente."
+        case .stalePreview: "Operazione rifiutata: l'anteprima è cambiata dopo la conferma."
+        case .mismatchedToken: "Operazione rifiutata: conferma non valida per questa anteprima."
+        case .reusedConfirmation: "Operazione rifiutata: la conferma è già stata usata."
+        }
+    }
+}
+
+/// Concise shared skeleton for one workflow: the same preview → confirmation
+/// → per-file results → log flow every workflow will use. The demo preview
+/// and mutation prove the flow without touching the filesystem; each real
+/// workflow replaces them with its own preview and pre-authorized mutation.
+struct FeaturePlaceholder: View {
+    let feature: Feature
+
+    var body: some View {
+        let preview = OperationPreview(items: [
+            OperationPreviewItem(path: "(demo) Folder A/immagine 001.jpg", action: feature.title),
+            OperationPreviewItem(path: "(demo) Folder B/immagine 002.jpg", action: feature.title),
+        ])
+        return OperationFlowView(
+            title: feature.title,
+            preview: preview,
+            mutate: { items in try DemoMutator.run(items: items) }
+        )
         .navigationTitle(feature.title)
+    }
+}
+
+/// Demo mutation for the shared skeleton: no filesystem access, mixed
+/// per-file outcomes so the result rows show all three states.
+enum DemoMutator {
+    static func run(items: [OperationPreviewItem]) throws -> [FileResult] {
+        items.enumerated().map { index, item in
+            FileResult(item: item, outcome: index.isMultiple(of: 2) ? .succeeded : .skipped(reason: "già presente"))
+        }
     }
 }
 

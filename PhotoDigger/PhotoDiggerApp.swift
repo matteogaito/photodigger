@@ -1,11 +1,8 @@
 import Foundation
 import SwiftUI
 
-struct LogMessage: Identifiable {
-    let id = UUID()
-    let timestamp = Date()
-    let message: String
-}
+// LogMessage lives in Core/OperationModels.swift: the shared safety path and
+// the app log share one timestamped, non-sensitive message type.
 
 @MainActor
 @Observable
