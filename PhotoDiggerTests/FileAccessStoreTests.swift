@@ -99,6 +99,12 @@ final class FileAccessStoreTests: XCTestCase {
         tempDir = FileManager.default.temporaryDirectory
             .appendingPathComponent("FileAccess-\(UUID().uuidString)", isDirectory: true)
         try? FileManager.default.createDirectory(at: tempDir, withIntermediateDirectories: true)
+        // Canonicalize: bookmarks resolve to real paths (/var -> /private/var),
+        // so expected URLs must use the same spelling to compare equal.
+        if let canonical = realpath(tempDir.path, nil) {
+            defer { free(canonical) }
+            tempDir = URL(fileURLWithPath: String(cString: canonical), isDirectory: true)
+        }
         let panel = StubPanel()
         self.panel = panel
         let recorder = LogRecorder()
