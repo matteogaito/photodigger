@@ -312,14 +312,101 @@ struct LogView: View {
     }
 }
 
+/// App settings. "Motore metadata" drives the ExifTool engine: bundled
+/// (default) or a user-selected external executable, with live -ver status.
 struct SettingsView: View {
+    @Environment(FileAccessStore.self) private var fileAccessStore
+    @Environment(ExifToolEngine.self) private var engine
+
     var body: some View {
-        VStack(alignment: .leading, spacing: 12) {
-            Text("Impostazioni").font(.title2)
-            Text("PhotoDigger 0.1.0")
-                .foregroundStyle(.secondary)
+        Form {
+            Section {
+                LabeledContent("Versione") {
+                    Text("PhotoDigger 0.1.0")
+                        .foregroundStyle(.secondary)
+                }
+            }
+            Section("Motore metadata") { motore }
         }
-        .padding(24)
-        .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
+        .formStyle(.grouped)
+        .frame(minWidth: 440, minHeight: 340)
+        .task {
+            fileAccessStore.restoreAll()
+            await engine.refreshStatus()
+        }
+    }
+
+    @ViewBuilder
+    private var motore: some View {
+        Picker("Motore", selection: modeBinding) {
+            Text("Incluso nell'app").tag(ExifToolMode.bundled)
+            Text("Esecutibile esterno").tag(ExifToolMode.external)
+        }
+        .pickerStyle(.radioGroup)
+        statusRow
+        if engine.mode == .external { externalControls }
+    }
+
+    private var modeBinding: Binding<ExifToolMode> {
+        Binding {
+            engine.mode
+        } set: { newValue in
+            engine.mode = newValue
+            Task { await engine.refreshStatus() }
+        }
+    }
+
+    @ViewBuilder
+    private var statusRow: some View {
+        if let status = engine.status {
+            switch status {
+            case .active(let path, let version):
+                LabeledContent("Stato") {
+                    Label("In uso · \(version)", systemImage: "checkmark.circle.fill")
+                        .foregroundStyle(.green)
+                }
+                LabeledContent("Esecutibile") {
+                    Text(path.path)
+                        .font(.caption)
+                        .textSelection(.enabled)
+                        .lineLimit(1)
+                        .truncationMode(.middle)
+                        .help(path.path)
+                }
+            case .unavailable(let reason):
+                LabeledContent("Stato") {
+                    Label(reason.message, systemImage: "xmark.circle")
+                        .foregroundStyle(.red)
+                }
+            }
+        } else {
+            LabeledContent("Stato") {
+                Text("In verifica…")
+                    .foregroundStyle(.secondary)
+            }
+        }
+    }
+
+    @ViewBuilder
+    private var externalControls: some View {
+        Button("Seleziona esecutibile…") {
+            let selected = fileAccessStore.select(.exiftoolExecutable)
+            guard selected else { return }
+            engine.refresh()
+            Task { await engine.refreshStatus() }
+        }
+        if case let .external(url) = engine.resolution {
+            LabeledContent("Selezione attuale") {
+                Text(url.lastPathComponent)
+                    .font(.caption)
+                    .textSelection(.enabled)
+                    .help(url.path)
+            }
+        }
+        Button("Ripristina motore incluso") {
+            fileAccessStore.clear(.exiftoolExecutable)
+            engine.mode = .bundled
+            Task { await engine.refreshStatus() }
+        }
     }
 }

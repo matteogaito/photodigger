@@ -18,12 +18,18 @@ final class LogStore {
 struct PhotoDiggerApp: App {
     @State private var logStore: LogStore
     @State private var fileAccessStore: FileAccessStore
+    @State private var exifToolEngine: ExifToolEngine
 
     init() {
         let log = LogStore()
         _logStore = State(initialValue: log)
         // Authorization failures reach the shared log instead of vanishing.
-        _fileAccessStore = State(initialValue: FileAccessStore(log: { log.log($0) }))
+        let fileAccessStore = FileAccessStore(log: { log.log($0) })
+        _fileAccessStore = State(initialValue: fileAccessStore)
+        _exifToolEngine = State(initialValue: ExifToolEngine(
+            accessStore: fileAccessStore,
+            log: { log.log($0) }
+        ))
     }
 
     var body: some Scene {
@@ -31,11 +37,13 @@ struct PhotoDiggerApp: App {
             ContentView()
                 .environment(logStore)
                 .environment(fileAccessStore)
+                .environment(exifToolEngine)
         }
         Settings {
             SettingsView()
                 .environment(logStore)
                 .environment(fileAccessStore)
+                .environment(exifToolEngine)
         }
     }
 }
