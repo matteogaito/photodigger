@@ -223,7 +223,10 @@ public final class FileAccessStore {
     @discardableResult
     private func grantAccess(to slot: Slot, url: URL) -> Bool {
         closeAccess(to: slot)
-        guard url.startAccessingSecurityScopedResource() else { return false }
+        // Best effort: URLs without a security scope (e.g. a non-sandboxed
+        // test host) report false from `start` but are fully accessible.
+        // The real denial gate is bookmark resolution, which throws above.
+        url.startAccessingSecurityScopedResource()
         openAccess.insert(slot)
         urls[slot] = url
         return true

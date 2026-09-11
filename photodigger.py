@@ -9,7 +9,7 @@ import shutil
 from datetime import datetime, timedelta
 import zlib
 
-logging.basicConfig(level=logging.INFO)
+logging.basicConfig(level=logging.DEBUG)
 
 def calculate_crc32(filename):
     with open(filename, 'rb') as f:
@@ -17,7 +17,7 @@ def calculate_crc32(filename):
         crc32_value = zlib.crc32(content)
         return crc32_value & 0xFFFFFFFF  # Mask to get a 32-bit value
 
-raws = [ '.RAF','.CR2','.NRW','.ERF','.RW2','.NEF','.ARW','.RWZ','.EIP','.DNG','.BAY','.DCR','.RAW','.CRW','.3FR','.K25','.KC2','.MEF','.DNG','.CS1','.ORF','.ARI','.SR2','.MOS','.CR3','.GPR','.SRW','.MFW','.SRF','.FFF','.KDC','.MRW','.J6I','.RWL','.X3F','.PEF','.IIQ','.CXI','.NKSC','.MDC', '.DNG' ]
+raws = [ '.RAF','.CR2','.NRW','.ERF','.RW2','.NEF','.ARW','.RWZ','.EIP','.DNG','.BAY','.DCR','.RAW','.CRW','.3FR','.K25','.KC2','.MEF','.DNG','.CS1','.ORF','.ARI','.SR2','.MOS','.CR3','.GPR','.SRW','.MFW','.SRF','.FFF','.KDC','.MRW','.J6I','.RWL','.X3F','.PEF','.IIQ','.CXI','.NKSC','.MDC', '.DNG', '.JPG', '.JPEG' ]
 archives = [ '.XMP', '.JPG' ]
 videos = [ '.MP4', '.MOV' ]
 
@@ -31,7 +31,8 @@ subparsers = parser.add_subparsers(dest='command')
 
 copy_cmd = subparsers.add_parser('copy', help='Copy to Local')
 copy_cmd.add_argument( '--sourcedir', help='Set the dir to read', required=True, type=pathlib.Path)
-copy_cmd.add_argument( '--destdir', help='Set the destination dir of files', required=True, type=pathlib.Path)
+copy_cmd.add_argument( '--destdir', help='Set the destination dir of files', required=True, type=pathlib.Path, nargs='+')
+copy_cmd.add_argument( '--recopy', default=False, action='store_true', help='Set the destination dir of files')
 
 archive_cmd = subparsers.add_parser('archive', help='archive jpg or raws')
 archive_cmd.add_argument( '--sourcedir', help='Set the dir to read', required=True, type=pathlib.Path)
@@ -52,19 +53,19 @@ if args.command is None:
     exit()
 
 try:
-   args.destdir.mkdir(parents=True, exist_ok=True)
+   for dest in args.destdir:
+       #args.destdir.mkdir(parents=True, exist_ok=True)
+       dest.mkdir(parents=True, exist_ok=True)
 except:
     logging.error("Failed to create dir")
 
 if args.command == "copy":
-    try:
-       args.destdir. mkdir(parents=True, exist_ok=True)
-    except:
-        logging.error("Failed to create dir")
-        raise
-
     for f in args.sourcedir.rglob('*'):
         file_ext = (f.suffix).upper()
+        if args.recopy:
+            logging.info("Recopy enabled")
+            raws.append('.copied'.upper())
+
         if file_ext in raws:
             file_identifier = (f.stem).replace("_","")
             with exiftool.ExifToolHelper() as et:
@@ -77,18 +78,28 @@ if args.command == "copy":
                     createdate=int(exifs[0]['EXIF:DateTimeOriginal'].replace(":","").replace(" ", ""))
                 except:
                     logging.error("Create date is missing for {}".format(f))
+                    print(exifs)
                     raise
 
-            newfilename = "{}_{}{}".format(createdate, file_identifier, file_ext)
-            destination_file = args.destdir / newfilename
+            if file_ext == ".COPIED" and args.recopy:
+                file_ext = '.ARW'
 
+            destinations = []
+
+            newfilename = "{}_{}{}".format(createdate, file_identifier, file_ext)
             logging.debug("file: {}, ext: {}, createdate: {}, file_identifier: {}".format(f, file_ext, createdate, file_identifier))
-            logging.debug("destination file: {}".format(destination_file))
+            for dest in args.destdir:
+                destination_file = dest / newfilename
+                destinations.append(destination_file)
+                logging.debug("destination file: {}".format(destination_file))
 
             try:
-                shutil.copy(f, destination_file)
-                f.rename(f.with_suffix('.copied'))
-                logging.info("File {} copied to {}".format(f, destination_file))
+                for f_dest in destinations:
+                    shutil.copy(f, f_dest )
+                    logging.info("File {} copied to {}".format(f, f_dest))
+                if not args.recopy:
+                    file_mark_as_copied = f.with_name(f.name + '.copied')
+                    f.rename(file_mark_as_copied)
             except Exception as e:
                 logging.error("Error copying {}: {}".format(f, e))
 
@@ -96,7 +107,8 @@ if args.command == "copy":
         file_ext = (v.suffix).upper()
         if file_ext in videos:
             try:
-                shutil.copy(v, args.destdir )
+                for dest in args.destdir:
+                    shutil.copy(v, dest)
                 v.rename(v.with_suffix('.copied'))
                 logging.info("File {} copied to {}".format(v, args.destdir ))
             except Exception as e:

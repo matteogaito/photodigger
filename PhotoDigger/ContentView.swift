@@ -80,6 +80,10 @@ struct ContentView: View {
             .navigationTitle("PhotoDigger")
         } detail: {
             switch selection {
+            case .feature(.importByDate):
+                ImportByDateView()
+            case .feature(.livePhoto):
+                LivePhotoView()
             case .feature(let feature):
                 FeaturePlaceholder(feature: feature)
             case .log:
@@ -253,6 +257,205 @@ struct OperationFlowView: View {
         case .stalePreview: "Operazione rifiutata: l'anteprima è cambiata dopo la conferma."
         case .mismatchedToken: "Operazione rifiutata: conferma non valida per questa anteprima."
         case .reusedConfirmation: "Operazione rifiutata: la conferma è già stata usata."
+        }
+    }
+}
+
+// MARK: - Import-by-date workflow
+
+/// "Import by date": recursive source scan, ExifTool date resolution with the
+/// file-date fallback, preview of collision-safe copies into YYYY/MM, and
+/// archival of the successfully processed sources only after confirmation.
+struct ImportByDateView: View {
+    @Environment(FileAccessStore.self) private var fileAccessStore
+    @Environment(LogStore.self) private var logStore
+    @Environment(ExifToolEngine.self) private var engine
+
+    @State private var inputs: [MediaInput]?
+    @State private var destination: URL?
+    @State private var isScanning = false
+    @State private var scanError: String?
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 16) {
+            Text("Importa per data").font(.title2)
+            MediaScopeSelection(authorized: { runScan() })
+            if isScanning {
+                ProgressView("Analisi in corso…")
+            }
+            if let error = scanError {
+                Text(error).foregroundStyle(.red)
+            }
+            if let inputs, let destination {
+                // Plan and preview are pure derivations of the scan inputs:
+                // the two can never disagree.
+                let plan = MediaImportPlan.importPlan(inputs: inputs, destination: destination)
+                let preview = OperationPreview(items: plan.map {
+                    OperationPreviewItem(path: $0.previewPath, action: $0.stepDescription)
+                })
+                OperationFlowView(title: "Importa per data", preview: preview, mutate: { items in
+                    try MediaImportExecutor(log: { logStore.log($0) }).execute(items: items, plan: plan)
+                })
+            } else if !isScanning, scanError == nil, scopesReady {
+                Text("Seleziona le cartelle sorgente e destinazione, poi avvia l'analisi.")
+                    .foregroundStyle(.secondary)
+            }
+            Spacer(minLength: 0)
+        }
+        .padding(24)
+        .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .top)
+        .navigationTitle("Importa per data")
+        .task { fileAccessStore.restoreAll() }
+    }
+
+    private var scopesReady: Bool {
+        fileAccessStore.status(for: .sourceDirectory) == .authorized
+            && fileAccessStore.status(for: .destinationDirectory) == .authorized
+    }
+
+    private func runScan() {
+        guard let source = fileAccessStore.url(for: .sourceDirectory),
+              let dest = fileAccessStore.url(for: .destinationDirectory) else {
+            logStore.log("Analisi annullata: cartelle non autorizzate.")
+            return
+        }
+        guard fileAccessStore.openAccessForOperation(slots: [.sourceDirectory, .destinationDirectory]) else {
+            logStore.log("Analisi annullata: autorizzazioni non disponibili.")
+            return
+        }
+        isScanning = true
+        scanError = nil
+        Task { [engine, logStore] in
+            let scanner = MediaScanner(engine: engine, log: { logStore.log($0) })
+            let found = await scanner.discoverMedia(in: source)
+            self.isScanning = false
+            guard !found.isEmpty else {
+                self.scanError = "Nessun file multimediale trovato nella cartella sorgente."
+                return
+            }
+            self.inputs = found
+            self.destination = dest
+        }
+    }
+}
+
+// MARK: - Live Photo workflow
+
+/// "Live Photo": the photo is never touched; the matching MOV (via ExifTool
+/// ContentIdentifier, with an optional, explicitly visible basename fallback)
+/// is previewed for a move into a `livephoto/` folder next to the photo.
+struct LivePhotoView: View {
+    @Environment(FileAccessStore.self) private var fileAccessStore
+    @Environment(LogStore.self) private var logStore
+    @Environment(ExifToolEngine.self) private var engine
+
+    @State private var inputs: [MediaInput]?
+    @State private var destination: URL?
+    @State private var useBasenameFallback = false
+    @State private var isScanning = false
+    @State private var scanError: String?
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 16) {
+            Text("Live Photo").font(.title2)
+            MediaScopeSelection(authorized: { runScan() })
+            Toggle("Corrispondenza per nome file (usata solo senza ContentIdentifier)",
+                   isOn: $useBasenameFallback)
+                .font(.callout)
+            if isScanning {
+                ProgressView("Analisi in corso…")
+            }
+            if let error = scanError {
+                Text(error).foregroundStyle(.red)
+            }
+            if let inputs, let destination {
+                // The plan is a pure derivation of scan inputs plus the visible
+                // fallback switch, so preview and mutation always agree.
+                let plan = MediaImportPlan.livePhotoPlan(
+                    inputs: inputs,
+                    destination: destination,
+                    useBasenameFallback: useBasenameFallback
+                )
+                let preview = OperationPreview(items: plan.map {
+                    OperationPreviewItem(path: $0.previewPath, action: $0.stepDescription)
+                })
+                OperationFlowView(title: "Live Photo", preview: preview, mutate: { _ in
+                    MediaImportExecutor(log: { logStore.log($0) }).execute(items: plan)
+                })
+            }
+            Spacer(minLength: 0)
+        }
+        .padding(24)
+        .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .top)
+        .navigationTitle("Live Photo")
+        .task { fileAccessStore.restoreAll() }
+    }
+
+    private func runScan() {
+        guard let source = fileAccessStore.url(for: .sourceDirectory),
+              let dest = fileAccessStore.url(for: .destinationDirectory) else {
+            logStore.log("Analisi annullata: cartelle non autorizzate.")
+            return
+        }
+        guard fileAccessStore.openAccessForOperation(slots: [.sourceDirectory, .destinationDirectory]) else {
+            logStore.log("Analisi annullata: autorizzazioni non disponibili.")
+            return
+        }
+        isScanning = true
+        scanError = nil
+        Task { [engine, logStore] in
+            let scanner = MediaScanner(engine: engine, log: { logStore.log($0) })
+            let found = await scanner.discoverMedia(in: source)
+            self.isScanning = false
+            guard !found.isEmpty else {
+                self.scanError = "Nessun file multimediale trovato nella cartella sorgente."
+                return
+            }
+            self.inputs = found
+            self.destination = dest
+        }
+    }
+}
+
+// MARK: - Shared scope selection
+
+/// Source/destination rows backed by the shared authorized store slots, so
+/// both import workflows authorize through the same security-scoped path.
+struct MediaScopeSelection: View {
+    @Environment(FileAccessStore.self) private var fileAccessStore
+    var authorized: () -> Void
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 8) {
+            scopeRow("Cartella sorgente", slot: .sourceDirectory)
+            scopeRow("Cartella destinazione", slot: .destinationDirectory)
+            if ready {
+                Button("Analizza") { authorized() }
+                    .buttonStyle(.borderedProminent)
+            }
+        }
+    }
+
+    private var ready: Bool {
+        fileAccessStore.status(for: .sourceDirectory) == .authorized
+            && fileAccessStore.status(for: .destinationDirectory) == .authorized
+    }
+
+    @ViewBuilder
+    private func scopeRow(_ label: String, slot: FileAccessStore.Slot) -> some View {
+        HStack {
+            if let url = fileAccessStore.url(for: slot),
+               fileAccessStore.status(for: slot) == .authorized {
+                VStack(alignment: .leading) {
+                    Text(label)
+                    Text(url.path).font(.caption).foregroundStyle(.secondary).lineLimit(1)
+                        .truncationMode(.middle).help(url.path)
+                }
+            } else {
+                Text(label)
+            }
+            Spacer()
+            Button("Cambia") { fileAccessStore.select(slot) }
         }
     }
 }

@@ -1,0 +1,178 @@
+#!/bin/bash
+
+set -u
+
+WORKDIR="$1"
+DESTSHARE="$2"
+
+DEFAULT_OWNER="matte"
+DEFAULT_GROUP="multimedia-users"
+DEFAULT_MODE="664"
+
+HEIF_CONVERT="/usr/local/bin/heif-convert"
+
+if ! cd "$WORKDIR"; then
+    echo "failed to enter in $WORKDIR"
+    exit 2
+fi
+
+if ! command -v exiftool >/dev/null 2>&1; then
+    echo "exiftool missing"
+    exit 2
+fi
+
+if [ ! -x "$HEIF_CONVERT" ]; then
+    echo "heif-convert missing: $HEIF_CONVERT"
+    exit 2
+fi
+
+mkdir -p archived
+mkdir -p livephoto
+
+
+set_permissions()
+{
+    local file="$1"
+    local destdir="$2"
+    local reference_file
+    local owner
+    local group
+
+    #
+    # Se esiste già un file nella directory,
+    # usa i suoi owner/group/mode come riferimento.
+    #
+    reference_file=$(find "$destdir" -maxdepth 1 -type f -print -quit 2>/dev/null)
+
+    if [ -n "${reference_file:-}" ]; then
+        chown --reference="$reference_file" "$file"
+        chmod --reference="$reference_file" "$file"
+        return
+    fi
+
+    #
+    # Se la directory è vuota, usa owner/group della directory.
+    #
+    owner=$(stat -c '%U' "$destdir")
+    group=$(stat -c '%G' "$destdir")
+
+    if [ "$owner" = "UNKNOWN" ] || [ -z "$owner" ]; then
+        owner="$DEFAULT_OWNER"
+    fi
+
+    if [ "$group" = "UNKNOWN" ] || [ -z "$group" ]; then
+        group="$DEFAULT_GROUP"
+    fi
+
+    chown "$owner:$group" "$file"
+    chmod "$DEFAULT_MODE" "$file"
+}
+
+
+find . -maxdepth 1 -type f \
+    \( -iname "*.jpg" \
+       -o -iname "*.jpeg" \
+       -o -iname "*.heic" \
+       -o -iname "*.mp4" \
+       -o -iname "*.mov" \) \
+    -print0 |
+while IFS= read -r -d '' foto; do
+
+    extension="${foto##*.}"
+    filename="$(basename "${foto%.*}")"
+
+    #
+    # MOV: prima controlla se è la parte video di una Live Photo.
+    #
+    if [[ "${extension,,}" == "mov" ]]; then
+
+        CONTENT_ID=$(exiftool -s -s -s -ContentIdentifier "$foto")
+
+        if [ -n "${CONTENT_ID:-}" ]; then
+            echo "Live Photo MOV: $foto -> livephoto/"
+
+            if mv -v "$foto" livephoto/; then
+                continue
+            else
+                echo "ERROR: cannot move Live Photo $foto" >&2
+                continue
+            fi
+        fi
+
+        echo "Video MOV: $foto"
+    fi
+
+    #
+    # Cerca la data migliore disponibile.
+    # Funziona per foto e video QuickTime.
+    #
+    DATE=$(
+        exiftool -s -s -s \
+            -DateTimeOriginal \
+            -CreateDate \
+            -MediaCreateDate \
+            -TrackCreateDate \
+            -FileModifyDate \
+            "$foto" |
+        grep -v '^1970:' |
+        head -1
+    )
+
+    if [ -z "${DATE:-}" ]; then
+        echo "ERROR: cannot determine date for $foto" >&2
+        continue
+    fi
+
+    YR=$(echo "$DATE" | cut -c1-4)
+    MO=$(echo "$DATE" | cut -c6-7)
+
+    if ! [[ "$YR" =~ ^[0-9]{4}$ && "$MO" =~ ^[0-9]{2}$ ]]; then
+        echo "ERROR: invalid date '$DATE' for $foto" >&2
+        continue
+    fi
+
+    DESTDIR="${DESTSHARE%/}/${YR}/${MO}"
+
+    mkdir -p "$DESTDIR"
+
+    #
+    # HEIC -> JPG
+    #
+    if [[ "${extension,,}" == "heic" ]]; then
+
+        destfile="${DESTDIR}/${filename}.jpg"
+
+        echo "Converting: $foto -> $destfile"
+
+        if "$HEIF_CONVERT" "$foto" "$destfile"; then
+
+            set_permissions "$destfile" "$DESTDIR"
+            mv -v "$foto" archived/
+
+        else
+            echo "ERROR: conversion failed for $foto" >&2
+            rm -f "$destfile"
+        fi
+
+    #
+    # JPG / JPEG / MOV normale
+    #
+    else
+
+        destfile="${DESTDIR}/$(basename "$foto")"
+
+        echo "Copying: $foto -> $destfile"
+
+        if cp "$foto" "$destfile"; then
+
+            set_permissions "$destfile" "$DESTDIR"
+            mv -v "$foto" archived/
+
+        else
+            echo "ERROR: copy failed for $foto" >&2
+            rm -f "$destfile"
+        fi
+
+    fi
+
+done
