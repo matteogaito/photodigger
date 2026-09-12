@@ -106,8 +106,8 @@ final class OperationRunner {
     private let executeOperation: (
         _ confirmation: OperationConfirmation,
         _ preview: OperationPreview,
-        _ mutate: (@escaping ([OperationPreviewItem]) throws -> [FileResult]) throws -> [FileResult]
-    ) throws -> [FileResult]
+        _ mutate: (@escaping ([OperationPreviewItem]) async throws -> [FileResult]) async throws -> [FileResult]
+    ) async throws -> [FileResult]
 
     private var consumedTokens: Set<String> = []
     private var issuedTokens: Set<String> = []
@@ -117,8 +117,8 @@ final class OperationRunner {
         execute: @escaping (
             _ confirmation: OperationConfirmation,
             _ preview: OperationPreview,
-            _ mutate: (@escaping ([OperationPreviewItem]) throws -> [FileResult]) throws -> [FileResult]
-        ) throws -> [FileResult]
+            _ mutate: (@escaping ([OperationPreviewItem]) async throws -> [FileResult]) async throws -> [FileResult]
+        ) async throws -> [FileResult]
     ) {
         self.log = log
         self.executeOperation = execute
@@ -135,7 +135,7 @@ final class OperationRunner {
     }
 
     @discardableResult
-    func run(preview: OperationPreview, confirmation: OperationConfirmation?) throws -> OperationOutcome {
+    func run(preview: OperationPreview, confirmation: OperationConfirmation?) async throws -> OperationOutcome {
         guard let confirmation else {
             log("Operazione rifiutata: conferma mancante.")
             return OperationOutcome(status: .rejected(.missingConfirmation))
@@ -167,8 +167,8 @@ final class OperationRunner {
             // `mutate` is the gate into the mutation closure: the handler may
             // invoke it only after every guard above has passed, handing it
             // the closure that performs the actual mutation.
-            let results = try executeOperation(confirmation, preview) { closure in
-                try closure(preview.items)
+            let results = try await executeOperation(confirmation, preview) { closure in
+                try await closure(preview.items)
             }
             log("Operazione completata: \(results.count) file elaborati.")
             return OperationOutcome(status: .completed, results: results)

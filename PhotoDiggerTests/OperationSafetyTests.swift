@@ -46,7 +46,7 @@ final class OperationSafetyTests: XCTestCase {
                             _ perFile: @escaping (Int, OperationPreviewItem) -> FileResult)
         -> OperationRunner {
         OperationRunner(log: log) { _, preview, mutate in
-            let results = try mutate { items in
+            let results = try await mutate { items in
                 log("Esecuzione: \(items.count) file")
                 try? FileManager.default.createFile(atPath: self.marker.path, contents: Data())
                 return items.enumerated().map { perFile($0.offset, $0.element) }
@@ -68,30 +68,30 @@ final class OperationSafetyTests: XCTestCase {
 
     // MARK: - Rejection: closure never invoked
 
-    func testMissingConfirmationNeverMutates() throws {
+    func testMissingConfirmationNeverMutates() async throws {
         let preview = OperationPreview(items: fixtureItems())
         let runner = alwaysRunsMutate(logRecorder())
         XCTAssertFalse(FileManager.default.fileExists(atPath: marker.path), "marker must start absent")
 
-        let outcome = try runner.run(preview: preview, confirmation: nil)
+        let outcome = try await runner.run(preview: preview, confirmation: nil)
         XCTAssertEqual(outcome.status, .rejected(.missingConfirmation))
         XCTAssertFalse(FileManager.default.fileExists(atPath: marker.path),
                        "a missing confirmation must never invoke the mutation closure")
     }
 
-    func testCancelledConfirmationNeverMutates() throws {
+    func testCancelledConfirmationNeverMutates() async throws {
         let preview = OperationPreview(items: fixtureItems())
         let runner = alwaysRunsMutate(logRecorder())
         let token = preview.token
         let cancelled = OperationConfirmation(token: token, confirmed: false)
 
-        let outcome = try runner.run(preview: preview, confirmation: cancelled)
+        let outcome = try await runner.run(preview: preview, confirmation: cancelled)
         XCTAssertEqual(outcome.status, .rejected(.cancelled))
         XCTAssertFalse(FileManager.default.fileExists(atPath: marker.path),
                        "a cancelled confirmation must never invoke the mutation closure")
     }
 
-    func testMismatchedConfirmationNeverMutates() throws {
+    func testMismatchedConfirmationNeverMutates() async throws {
         let preview = OperationPreview(items: fixtureItems())
         let other = OperationPreview(items: [
             OperationPreviewItem(path: tempDir.appendingPathComponent("c.jpg").path, action: "Sposta"),
@@ -100,29 +100,29 @@ final class OperationSafetyTests: XCTestCase {
         let staleToken = other.token
         let mismatched = OperationConfirmation(token: staleToken, confirmed: true)
 
-        let outcome = try runner.run(preview: preview, confirmation: mismatched)
+        let outcome = try await runner.run(preview: preview, confirmation: mismatched)
         XCTAssertEqual(outcome.status, .rejected(.mismatchedToken))
         XCTAssertFalse(FileManager.default.fileExists(atPath: marker.path),
                        "a confirmation bound to a different preview must never invoke the mutation closure")
     }
 
-    func testReusedConfirmationNeverMutates() throws {
+    func testReusedConfirmationNeverMutates() async throws {
         let preview = OperationPreview(items: fixtureItems())
         let runner = alwaysRunsMutate(logRecorder())
         let confirmation = OperationConfirmation(token: preview.token, confirmed: true)
 
-        let first = try runner.run(preview: preview, confirmation: confirmation)
+        let first = try await runner.run(preview: preview, confirmation: confirmation)
         XCTAssertEqual(first.status, .completed, "the first run must complete")
         XCTAssertTrue(FileManager.default.fileExists(atPath: marker.path), "the first run must mutate")
 
-        let second = try runner.run(preview: preview, confirmation: confirmation)
+        let second = try await runner.run(preview: preview, confirmation: confirmation)
         XCTAssertEqual(second.status, .rejected(.reusedConfirmation),
                        "a confirmation must be consumable at most once")
         let count = try FileManager.default.contentsOfDirectory(atPath: tempDir.path).count
         XCTAssertEqual(count, 1, "the reused confirmation must not mutate again")
     }
 
-    func testStaleConfirmationNeverMutates() throws {
+    func testStaleConfirmationNeverMutates() async throws {
         let preview = OperationPreview(items: fixtureItems())
         let runner = alwaysRunsMutate(logRecorder())
         // The user confirms this exact preview.
@@ -132,7 +132,7 @@ final class OperationSafetyTests: XCTestCase {
         var changed = preview
         changed.items.append(OperationPreviewItem(path: tempDir.appendingPathComponent("c.jpg").path, action: "Sposta"))
 
-        let outcome = try runner.run(preview: changed, confirmation: confirmation)
+        let outcome = try await runner.run(preview: changed, confirmation: confirmation)
         XCTAssertEqual(outcome.status, .rejected(.stalePreview),
                        "a preview that changed after confirmation must be rejected as stale")
         XCTAssertFalse(FileManager.default.fileExists(atPath: marker.path),
@@ -141,12 +141,12 @@ final class OperationSafetyTests: XCTestCase {
 
     // MARK: - Happy path: runs exactly once
 
-    func testConfirmedPreviewRunsOnceAndConsumesConfirmation() throws {
+    func testConfirmedPreviewRunsOnceAndConsumesConfirmation() async throws {
         let preview = OperationPreview(items: fixtureItems())
         let runner = alwaysRunsMutate(logRecorder())
         let confirmation = OperationConfirmation(token: preview.token, confirmed: true)
 
-        let outcome = try runner.run(preview: preview, confirmation: confirmation)
+        let outcome = try await runner.run(preview: preview, confirmation: confirmation)
         XCTAssertEqual(outcome.status, .completed)
         XCTAssertTrue(FileManager.default.fileExists(atPath: marker.path),
                       "a valid confirmation must run the operation")
@@ -182,7 +182,7 @@ final class OperationSafetyTests: XCTestCase {
 
     // MARK: - Mixed per-file outcomes
 
-    func testMixedOutcomesAreRetainedAndLogged() throws {
+    func testMixedOutcomesAreRetainedAndLogged() async throws {
         let items = fixtureItems([OperationPreviewItem(path: tempDir.appendingPathComponent("c.jpg").path, action: "Sposta")])
         let preview = OperationPreview(items: items)
         let runner = makeRunner(logRecorder()) { index, item in
@@ -194,7 +194,7 @@ final class OperationSafetyTests: XCTestCase {
         }
         let confirmation = OperationConfirmation(token: preview.token, confirmed: true)
 
-        let outcome = try runner.run(preview: preview, confirmation: confirmation)
+        let outcome = try await runner.run(preview: preview, confirmation: confirmation)
         XCTAssertEqual(outcome.status, .completed)
         let results = try XCTUnwrap(outcome.results)
         XCTAssertEqual(results.count, 3, "per-file results must be retained, one per preview item")

@@ -202,7 +202,7 @@ final class DuplicateCleanupTests: XCTestCase {
                                  keepers: [String: String]) -> (OperationRunner, [DuplicateMoveItem]) {
         let items = DuplicatePlan.movePlan(scan: scan, root: root, keepers: keepers)
         let runner = OperationRunner(log: self.logRecorder()) { _, _, mutate in
-            let results = try mutate { moves in
+            let results = try await mutate { moves in
                 try DuplicateMoveExecutor(log: self.logRecorder()).execute(items: moves, plan: items)
             }
             for result in results {
@@ -229,7 +229,7 @@ final class DuplicateCleanupTests: XCTestCase {
         let (runner, items) = confirmedRunner(for: scan, root: tempDir, keepers: [:])
         let preview = OperationPreview(items: items.map(OperationPreviewItem.init(from:)))
 
-        let outcome = try runner.run(preview: preview, confirmation: nil)
+        let outcome = try await runner.run(preview: preview, confirmation: nil)
         XCTAssertEqual(outcome.status, .rejected(.missingConfirmation))
         XCTAssertTrue(FileManager.default.fileExists(atPath: extra.path),
                       "without a confirmation no file may move")
@@ -249,7 +249,7 @@ final class DuplicateCleanupTests: XCTestCase {
         let preview = OperationPreview(items: items.map(OperationPreviewItem.init(from:)))
         let confirmation = OperationConfirmation(token: preview.token, confirmed: true)
 
-        let outcome = try runner.run(preview: preview, confirmation: confirmation)
+        let outcome = try await runner.run(preview: preview, confirmation: confirmation)
         XCTAssertEqual(outcome.status, .completed)
         XCTAssertTrue(FileManager.default.fileExists(atPath: keeper.path), "the keeper must stay put")
         XCTAssertFalse(FileManager.default.fileExists(atPath: extra.path), "the extra copy must leave")

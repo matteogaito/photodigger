@@ -187,11 +187,11 @@ final class CopyMarkTests: XCTestCase {
 
         let preview = OperationPreview(items: copies.map { $0.previewItem } + marks.map { $0.previewItem })
         let runner = OperationRunner(log: logRecorder()) { _, _, mutate in
-            try mutate { items in
+            try await mutate { items in
                 CopyMarkExecutor(log: self.logRecorder()).execute(items: items, copies: copies, marks: marks)
         }
         }
-        let outcome = try runner.run(preview: preview, confirmation: runner.issueConfirmation(for: preview).accepted())
+        let outcome = try await runner.run(preview: preview, confirmation: runner.issueConfirmation(for: preview).accepted())
         XCTAssertEqual(outcome.results, [
             FileResult(item: copies[0].previewItem, outcome: .succeeded),
             FileResult(item: marks[0].previewItem, outcome: .succeeded),
@@ -233,11 +233,11 @@ final class CopyMarkTests: XCTestCase {
         let (marks, _) = CopyMarkPlan.markItems(scan: scan)
         let preview = OperationPreview(items: copies.map { $0.previewItem } + marks.map { $0.previewItem })
         let runner = OperationRunner(log: logRecorder()) { _, _, mutate in
-            try mutate { items in
+            try await mutate { items in
                 CopyMarkExecutor(log: self.logRecorder()).execute(items: items, copies: copies, marks: marks)
         }
         }
-        let outcome = try runner.run(preview: preview, confirmation: runner.issueConfirmation(for: preview).accepted())
+        let outcome = try await runner.run(preview: preview, confirmation: runner.issueConfirmation(for: preview).accepted())
         XCTAssertEqual(outcome.results, [
             FileResult(item: copies[0].previewItem, outcome: .succeeded),
             FileResult(item: marks[0].previewItem, outcome: .succeeded),
@@ -263,11 +263,11 @@ final class CopyMarkTests: XCTestCase {
 
         let preview = OperationPreview(items: copies.map { $0.previewItem } + marks.map { $0.previewItem })
         let runner = OperationRunner(log: logRecorder()) { _, _, mutate in
-            try mutate { items in
+            try await mutate { items in
                 CopyMarkExecutor(log: self.logRecorder()).execute(items: items, copies: copies, marks: marks)
         }
         }
-        let outcome = try runner.run(preview: preview, confirmation: runner.issueConfirmation(for: preview).accepted())
+        let outcome = try await runner.run(preview: preview, confirmation: runner.issueConfirmation(for: preview).accepted())
         XCTAssertEqual(outcome.results, [FileResult(item: copies[0].previewItem, outcome: .succeeded)])
         XCTAssertEqual(try Data(contentsOf: markedURL), Data([0x42]))
     }
@@ -286,13 +286,13 @@ final class CopyMarkTests: XCTestCase {
 
         let preview = OperationPreview(items: copies.map { $0.previewItem } + marks.map { $0.previewItem })
         let runner = OperationRunner(log: logRecorder()) { _, _, mutate in
-            try mutate { items in
+            try await mutate { items in
                 CopyMarkExecutor(log: self.logRecorder()).execute(items: items, copies: copies, marks: marks)
         }
         }
         // Race after planning: a directory now occupies one destination.
         try FileManager.default.createDirectory(at: blockedTarget, withIntermediateDirectories: true)
-        let outcome = try runner.run(preview: preview, confirmation: runner.issueConfirmation(for: preview).accepted())
+        let outcome = try await runner.run(preview: preview, confirmation: runner.issueConfirmation(for: preview).accepted())
 
         let results = outcome.results ?? []
         let copyResults = results.filter { $0.item.path.hasPrefix("copy|") }
@@ -315,20 +315,20 @@ final class CopyMarkTests: XCTestCase {
         let (marks, _) = CopyMarkPlan.markItems(scan: scan)
         let preview = OperationPreview(items: copies.map { $0.previewItem } + marks.map { $0.previewItem })
         let runner = OperationRunner(log: logRecorder()) { _, _, mutate in
-            try mutate { items in
+            try await mutate { items in
                 CopyMarkExecutor(log: self.logRecorder()).execute(items: items, copies: copies, marks: marks)
         }
         }
 
         // An unconfirmed token rejects the run before the executor runs.
         let unconfirmed = runner.issueConfirmation(for: preview)
-        let cancelled = try runner.run(preview: preview, confirmation: unconfirmed)
+        let cancelled = try await runner.run(preview: preview, confirmation: unconfirmed)
         XCTAssertEqual(cancelled.status, .rejected(.cancelled))
         XCTAssertNil(cancelled.results)
         // A token from another preview is a mismatch.
         let otherPreview = OperationPreview(items: [OperationPreviewItem(path: "copy|/other", action: "altro")])
-        let mismatched = try runner.run(preview: preview,
-                                        confirmation: OperationConfirmation(token: otherPreview.token, confirmed: true))
+        let mismatched = try await runner.run(preview: preview,
+                                              confirmation: OperationConfirmation(token: otherPreview.token, confirmed: true))
         XCTAssertEqual(mismatched.status, .rejected(.mismatchedToken))
         XCTAssertNil(mismatched.results)
         // No copy and no mark happened.

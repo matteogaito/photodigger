@@ -88,6 +88,8 @@ struct ContentView: View {
                 DuplicatesView()
             case .feature(.copyAndMark):
                 CopyAndMarkView()
+            case .feature(.fixExifDate):
+                FixExifDateView()
             case .feature(let feature):
                 FeaturePlaceholder(feature: feature)
             case .log:
@@ -110,7 +112,7 @@ struct ContentView: View {
 struct OperationFlowView: View {
     let title: String
     let preview: OperationPreview
-    let mutate: ([OperationPreviewItem]) throws -> [FileResult]
+    let mutate: ([OperationPreviewItem]) async throws -> [FileResult]
 
     @Environment(LogStore.self) private var logStore
     @State private var runner: OperationRunner?
@@ -145,9 +147,9 @@ struct OperationFlowView: View {
             // unconsumed confirmation — enforced by the runner, not here.
             if outcome == nil {
                 HStack {
-                    Button("Conferma") { run() }
+                    Button("Conferma") { Task { await run() } }
                         .buttonStyle(.borderedProminent)
-                    Button("Annulla") { cancel() }
+                    Button("Annulla") { Task { await cancel() } }
                         .buttonStyle(.bordered)
                 }
             }
@@ -203,28 +205,28 @@ struct OperationFlowView: View {
             return runner
         }
         let fresh = OperationRunner(log: { logStore.log($0) }) { _, _, apply in
-            try apply { items in try self.mutate(items) }
+            try await apply { items in try await self.mutate(items) }
         }
         runner = fresh
         runnerToken = token
         return fresh
     }
 
-    private func run() {
+    private func run() async {
         let r = activeRunner
         // The user's explicit acceptance of exactly this preview.
         let confirmation = r.issueConfirmation(for: preview).accepted()
         do {
-            outcome = try r.run(preview: preview, confirmation: confirmation)
+            outcome = try await r.run(preview: preview, confirmation: confirmation)
         } catch {
             logStore.log("Errore durante l'esecuzione: \(error.localizedDescription)")
         }
     }
 
-    private func cancel() {
+    private func cancel() async {
         do {
             // No confirmation provided: the runner refuses, with its own log line.
-            outcome = try activeRunner.run(preview: preview, confirmation: nil)
+            outcome = try await activeRunner.run(preview: preview, confirmation: nil)
         } catch {
             logStore.log("Errore durante l'annullamento: \(error.localizedDescription)")
         }
@@ -748,6 +750,168 @@ struct DuplicatesView: View {
 extension OperationPreviewItem {
     init(from move: DuplicateMoveItem) {
         self.init(path: move.previewPath, action: "\(move.stepDescription) · \(move.note)")
+    }
+}
+
+// MARK: - EXIF date correction workflow
+
+/// EXIF date correction (`photodigger.py` `fixexifdate`): source selection
+/// with authorization status, a signed seconds offset, and a read-only scan
+/// that computes each file's corrected date and final `{date}_{CRC32}{ext}`
+/// name. Then the shared preview → confirmation → per-file results → log
+/// flow. The confirmed mutation runs per file in the script's order: backup
+/// copy into `backup/`, ExifTool `DateTimeOriginal` write, rename. Planning
+/// and preview never mutate.
+struct FixExifDateView: View {
+    @Environment(LogStore.self) private var logStore
+    @Environment(FileAccessStore.self) private var fileAccessStore
+    @Environment(ExifToolEngine.self) private var engine
+
+    @State private var scan: FixExifDateScanResult?
+    @State private var scanning = false
+    @State private var offsetText = "0"
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 16) {
+            Text(Feature.fixExifDate.title).font(.title2)
+
+            sourceSection
+
+            if scanning {
+                ProgressView("Analisi in corso…")
+            }
+
+            if let scan, !scanning {
+                scanSummary(scan)
+                flowSection(scan)
+            }
+
+            Spacer(minLength: 0)
+        }
+        .padding(24)
+        .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .top)
+        .navigationTitle(Feature.fixExifDate.title)
+    }
+
+    // Source + offset + authorization status via the shared security-scoped slot.
+    @ViewBuilder
+    private var sourceSection: some View {
+        VStack(alignment: .leading, spacing: 8) {
+            HStack(alignment: .top) {
+                if let url = fileAccessStore.url(for: .sourceDirectory),
+                   fileAccessStore.status(for: .sourceDirectory) == .authorized {
+                    VStack(alignment: .leading) {
+                        Text("Cartella sorgente")
+                        Text(url.path).font(.caption).foregroundStyle(.secondary).lineLimit(1)
+                            .truncationMode(.middle).help(url.path)
+                    }
+                } else {
+                    Text("Cartella sorgente: \(authorizationText)")
+                }
+                Spacer()
+                Button("Cambia") { fileAccessStore.select(.sourceDirectory) }
+            }
+            if ready {
+                HStack {
+                    TextField("Offset in secondi (es. -86400)", text: $offsetText)
+                        .textFieldStyle(.roundedBorder)
+                        .frame(width: 200)
+                    Button("Analizza") { analyze(fileAccessStore.url(for: .sourceDirectory)!) }
+                        .buttonStyle(.borderedProminent)
+                }
+            }
+        }
+    }
+
+    private var ready: Bool {
+        fileAccessStore.status(for: .sourceDirectory) == .authorized
+            && fileAccessStore.url(for: .sourceDirectory) != nil
+    }
+
+    private var authorizationText: String {
+        switch fileAccessStore.status(for: .sourceDirectory) {
+        case .missing: "nessuna cartella selezionata"
+        case .stale: "cartella non più raggiungibile: risedila"
+        case .unavailable: "autorizzazione non disponibile: risedi la cartella"
+        case .authorized: "autorizzata"
+        }
+    }
+
+    private var offsetSeconds: Int {
+        Int(offsetText.trimmingCharacters(in: .whitespaces)) ?? 0
+    }
+
+    /// Read-only discovery; the security scope brackets the whole scan.
+    /// The scan runs off the main actor; only the @State updates and the
+    /// scope close hop back.
+    private func analyze(_ root: URL) {
+        fileAccessStore.refresh(.sourceDirectory)
+        guard fileAccessStore.openAccessForOperation(slots: [.sourceDirectory]) else {
+            logStore.log("Correzione data annullata: cartella sorgente non autorizzata.")
+            return
+        }
+        scanning = true
+        let offset = offsetSeconds
+        Task { [engine, logStore] in
+            let result = await FixExifDateScanner(dateReader: engine, log: { logStore.log($0) })
+                .scan(root: root, offsetSeconds: offset)
+            await MainActor.run {
+                fileAccessStore.closeAccess(to: .sourceDirectory)
+                self.scan = result
+                self.scanning = false
+            }
+        }
+    }
+
+    @ViewBuilder
+    private func scanSummary(_ scan: FixExifDateScanResult) -> some View {
+        if scan.files.isEmpty {
+            Label("Nessun file con DateTimeOriginal da correggere.", systemImage: "checkmark.circle")
+                .foregroundStyle(.secondary)
+        } else {
+            Text("\(scan.files.count) file da correggere (offset \(offsetSeconds) s).")
+                .foregroundStyle(.secondary)
+        }
+        if !scan.skipped.isEmpty {
+            Text("\(scan.skipped.count) file ignorati: nessuna data EXIF o non leggibili (vedi Registro).")
+                .font(.caption)
+                .foregroundStyle(.secondary)
+        }
+    }
+
+    /// Shared preview → confirmation → results → log flow. The preview is
+    /// rebuilt from the current scan; the runner refuses to mutate until a
+    /// matching, unconsumed confirmation is accepted. Files rejected by the
+    /// plan (backup o nome finale già presente) are reported, never silently
+    /// skipped.
+    @ViewBuilder
+    private func flowSection(_ scan: FixExifDateScanResult) -> some View {
+        let (steps, rejections) = FixExifDatePlan.steps(scan: scan)
+        if rejections.isEmpty && steps.isEmpty {
+            EmptyView()
+        } else {
+            Group {
+                if !rejections.isEmpty {
+                    VStack(alignment: .leading, spacing: 4) {
+                        Text("\(rejections.count) file esclusi dalla conferma:")
+                            .font(.caption.weight(.semibold))
+                            .foregroundStyle(.orange)
+                        ForEach(rejections, id: \.self) { rejection in
+                            Text(rejection).font(.caption).foregroundStyle(.orange)
+                        }
+                    }
+                }
+                let preview = OperationPreview(items: steps.map(\.previewItem))
+                OperationFlowView(
+                    title: "Conferma correzione data EXIF",
+                    preview: preview,
+                    mutate: { items in
+                        await FixExifDateExecutor(engine: engine, log: { logStore.log($0) })
+                            .execute(items: items, steps: steps)
+                    }
+                )
+            }
+        }
     }
 }
 
