@@ -90,8 +90,10 @@ struct ContentView: View {
                 CopyAndMarkView()
             case .feature(.fixExifDate):
                 FixExifDateView()
-            case .feature(let feature):
-                FeaturePlaceholder(feature: feature)
+            case .feature(.selectedXMP):
+                SelectedXMPView()
+            case .feature(.removeCopied):
+                RemoveCopiedView()
             case .log:
                 LogView()
             case nil:
@@ -915,33 +917,253 @@ struct FixExifDateView: View {
     }
 }
 
-/// Concise shared skeleton for one workflow: the same preview → confirmation
-/// → per-file results → log flow every workflow will use. The demo preview
-/// and mutation prove the flow without touching the filesystem; each real
-/// workflow replaces them with its own preview and pre-authorized mutation.
-struct FeaturePlaceholder: View {
-    let feature: Feature
+// MARK: - Selected XMP workflow
+
+/// "Copia selezionati via XMP" (`get_selected.py`): recursive read-only scan
+/// of the authorized source for JPEGs whose `XMP:Label` is exactly
+/// "Select", each paired with the RAW the script expects two levels up with
+/// the same stem. Preview: one collision-safe copy row per file — RAW into
+/// `<destinazione>/selected/`, JPEG into `<destinazione>/photos/`.
+/// Planning and preview never mutate.
+struct SelectedXMPView: View {
+    @Environment(FileAccessStore.self) private var fileAccessStore
+    @Environment(LogStore.self) private var logStore
+    @Environment(ExifToolEngine.self) private var engine
+
+    @State private var scan: SelectedXMPScanResult?
+    @State private var destination: URL?
+    @State private var isScanning = false
+    @State private var scanError: String?
 
     var body: some View {
-        let preview = OperationPreview(items: [
-            OperationPreviewItem(path: "(demo) Folder A/immagine 001.jpg", action: feature.title),
-            OperationPreviewItem(path: "(demo) Folder B/immagine 002.jpg", action: feature.title),
-        ])
-        return OperationFlowView(
-            title: feature.title,
-            preview: preview,
-            mutate: { items in try DemoMutator.run(items: items) }
-        )
-        .navigationTitle(feature.title)
+        VStack(alignment: .leading, spacing: 16) {
+            Text(Feature.selectedXMP.title).font(.title2)
+            MediaScopeSelection(authorized: { runScan() })
+            if isScanning {
+                ProgressView("Analisi in corso…")
+            }
+            if let error = scanError {
+                Text(error).foregroundStyle(.red)
+            }
+            if let scan, let destination, !scan.pairs.isEmpty {
+                scanSummary(scan)
+                flowSection(scan: scan, destination: destination)
+            } else if !isScanning, scanError == nil, scopesReady {
+                Text("Seleziona le cartelle sorgente e destinazione, poi avvia l'analisi.")
+                    .foregroundStyle(.secondary)
+            }
+            Spacer(minLength: 0)
+        }
+        .padding(24)
+        .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .top)
+        .navigationTitle(Feature.selectedXMP.title)
+        .task { fileAccessStore.restoreAll() }
+    }
+
+    private var scopesReady: Bool {
+        fileAccessStore.status(for: .sourceDirectory) == .authorized
+            && fileAccessStore.status(for: .destinationDirectory) == .authorized
+    }
+
+    /// Read-only discovery through the shared ExifTool client; the security
+    /// scope brackets the whole scan. Only the @State updates hop back to
+    /// the main actor.
+    private func runScan() {
+        guard let source = fileAccessStore.url(for: .sourceDirectory),
+              let dest = fileAccessStore.url(for: .destinationDirectory) else {
+            logStore.log("Analisi annullata: cartelle non autorizzate.")
+            return
+        }
+        guard fileAccessStore.openAccessForOperation(slots: [.sourceDirectory, .destinationDirectory]) else {
+            logStore.log("Analisi annullata: autorizzazioni non disponibili.")
+            return
+        }
+        isScanning = true
+        scanError = nil
+        Task { [engine, logStore] in
+            let scanner = SelectedXMPScanner(labelReader: engine, log: { logStore.log($0) })
+            let found = await scanner.scan(root: source)
+            self.isScanning = false
+            guard !found.pairs.isEmpty else {
+                self.scanError = "Nessun JPEG con XMP:Label = Select trovato nella cartella sorgente."
+                return
+            }
+            self.scan = found
+            self.destination = dest
+        }
+    }
+
+    @ViewBuilder
+    private func scanSummary(_ scan: SelectedXMPScanResult) -> some View {
+        Text("\(scan.pairs.count) coppie selezionate (RAW + JPEG).").foregroundStyle(.secondary)
+        if !scan.missingPartners.isEmpty {
+            Text("RAW mancanti (esclusi): \(scan.missingPartners.joined(separator: ", "))")
+                .font(.caption)
+                .foregroundStyle(.orange)
+        }
+    }
+
+    /// Shared preview → confirmation → results → log flow. The plan is a
+    /// pure derivation of the scan and the visible destination, so preview
+    /// and mutation always agree; rows rejected for collision are reported,
+    /// never silently skipped.
+    @ViewBuilder
+    private func flowSection(scan: SelectedXMPScanResult, destination: URL) -> some View {
+        let (steps, rejections) = SelectedXMPPlan.steps(scan: scan, destinations: [destination])
+        Group {
+            if !rejections.isEmpty {
+                VStack(alignment: .leading, spacing: 4) {
+                    Text("\(rejections.count) copie escluse dalla conferma:")
+                        .font(.caption.weight(.semibold))
+                        .foregroundStyle(.orange)
+                    ForEach(rejections, id: \.self) { rejection in
+                        Text(rejection).font(.caption).foregroundStyle(.orange)
+                    }
+                }
+            }
+            let preview = OperationPreview(items: steps.map(\.previewItem))
+            OperationFlowView(
+                title: "Conferma copie dei selezionati",
+                preview: preview,
+                mutate: { items in
+                    SelectedXMPExecutor(log: { logStore.log($0) })
+                        .execute(items: items, steps: steps)
+                }
+            )
+        }
     }
 }
 
-/// Demo mutation for the shared skeleton: no filesystem access, mixed
-/// per-file outcomes so the result rows show all three states.
-enum DemoMutator {
-    static func run(items: [OperationPreviewItem]) throws -> [FileResult] {
-        items.enumerated().map { index, item in
-            FileResult(item: item, outcome: index.isMultiple(of: 2) ? .succeeded : .skipped(reason: "già presente"))
+// MARK: - Remove .copied workflow
+
+/// "Rimuovi .copied" (`remove_copied.sh`): direct read-only scan of the
+/// authorized folder for regular files whose name ends in `.copied`, then
+/// the shared preview → confirmation → per-file results → log flow. The
+/// confirmed mutation removes exactly that final suffix per file; a target
+/// name that already exists is rejected, never overwritten.
+struct RemoveCopiedView: View {
+    @Environment(LogStore.self) private var logStore
+    @Environment(FileAccessStore.self) private var fileAccessStore
+
+    @State private var scan: RemoveCopiedScanResult?
+    @State private var scanning = false
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 16) {
+            Text(Feature.removeCopied.title).font(.title2)
+
+            sourceSection
+
+            if scanning {
+                ProgressView("Analisi in corso…")
+            }
+
+            if let scan, !scanning, !scan.files.isEmpty {
+                scanSummary(scan)
+                flowSection(scan)
+            }
+
+            Spacer(minLength: 0)
+        }
+        .padding(24)
+        .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .top)
+        .navigationTitle(Feature.removeCopied.title)
+    }
+
+    // Cartella di lavoro + stato di autorizzazione, via the shared slot.
+    @ViewBuilder
+    private var sourceSection: some View {
+        VStack(alignment: .leading, spacing: 8) {
+            HStack(alignment: .top) {
+                if let url = fileAccessStore.url(for: .sourceDirectory),
+                   fileAccessStore.status(for: .sourceDirectory) == .authorized {
+                    VStack(alignment: .leading) {
+                        Text("Cartella di lavoro")
+                        Text(url.path).font(.caption).foregroundStyle(.secondary).lineLimit(1)
+                            .truncationMode(.middle).help(url.path)
+                    }
+                } else {
+                    Text("Cartella di lavoro: \(authorizationText)")
+                }
+                Spacer()
+                Button("Cambia") { fileAccessStore.select(.sourceDirectory) }
+            }
+            if ready {
+                Button("Analizza") { analyze() }
+                    .buttonStyle(.borderedProminent)
+            }
+        }
+    }
+
+    private var ready: Bool {
+        fileAccessStore.status(for: .sourceDirectory) == .authorized
+            && fileAccessStore.url(for: .sourceDirectory) != nil
+    }
+
+    private var authorizationText: String {
+        switch fileAccessStore.status(for: .sourceDirectory) {
+        case .missing: "nessuna cartella selezionata"
+        case .stale: "cartella non più raggiungibile: risedila"
+        case .unavailable: "autorizzazione non disponibile: risedi la cartella"
+        case .authorized: "autorizzata"
+        }
+    }
+
+    /// Read-only discovery; the security scope brackets the scan.
+    private func analyze() {
+        fileAccessStore.refresh(.sourceDirectory)
+        guard let root = fileAccessStore.url(for: .sourceDirectory),
+              fileAccessStore.openAccessForOperation(slots: [.sourceDirectory]) else {
+            logStore.log("Rimozione .copied annullata: cartella non autorizzata.")
+            return
+        }
+        scanning = true
+        Task { [logStore] in
+            let result = RemoveCopiedScanner(log: { logStore.log($0) }).scan(folder: root)
+            await MainActor.run {
+                fileAccessStore.closeAccess(to: .sourceDirectory)
+                self.scan = result
+                self.scanning = false
+            }
+        }
+    }
+
+    @ViewBuilder
+    private func scanSummary(_ scan: RemoveCopiedScanResult) -> some View {
+        Text("\(scan.files.count) file da rinominare.").foregroundStyle(.secondary)
+        if !scan.collisions.isEmpty {
+            Text("Nomi già presenti (esclusi): \(scan.collisions.joined(separator: ", "))")
+                .font(.caption)
+                .foregroundStyle(.orange)
+        }
+    }
+
+    /// Shared preview → confirmation → results → log flow. The plan is a
+    /// pure derivation of the scan; the runner refuses to mutate until a
+    /// matching, unconsumed confirmation is accepted.
+    @ViewBuilder
+    private func flowSection(_ scan: RemoveCopiedScanResult) -> some View {
+        let (steps, rejections) = RemoveCopiedPlan.steps(scan: scan)
+        Group {
+            if !rejections.isEmpty {
+                VStack(alignment: .leading, spacing: 4) {
+                    Text("\(rejections.count) rinomine escluse dalla conferma:")
+                        .font(.caption.weight(.semibold))
+                        .foregroundStyle(.orange)
+                    ForEach(rejections, id: \.self) { rejection in
+                        Text(rejection).font(.caption).foregroundStyle(.orange)
+                    }
+                }
+            }
+            let preview = OperationPreview(items: steps.map(\.previewItem))
+            OperationFlowView(
+                title: "Conferma rinomine",
+                preview: preview,
+                mutate: { items in
+                    RemoveCopiedExecutor(log: { logStore.log($0) })
+                        .execute(items: items, steps: steps)
+                }
+            )
         }
     }
 }
