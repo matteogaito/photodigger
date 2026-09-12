@@ -84,6 +84,8 @@ struct ContentView: View {
                 ImportByDateView()
             case .feature(.livePhoto):
                 LivePhotoView()
+            case .feature(.duplicates):
+                DuplicatesView()
             case .feature(let feature):
                 FeaturePlaceholder(feature: feature)
             case .log:
@@ -457,6 +459,197 @@ struct MediaScopeSelection: View {
             Spacer()
             Button("Cambia") { fileAccessStore.select(slot) }
         }
+    }
+}
+
+/// Duplicate cleanup: source selection with authorization status, a
+/// read-only SHA-256 scan with per-group keeper choice, then the shared
+/// preview → confirmation → per-file results → log flow. The confirmed
+/// mutation only moves non-kept files into the sibling
+/// `photo_cleanup_review/` folder; planning and preview never mutate.
+struct DuplicatesView: View {
+    @Environment(LogStore.self) private var logStore
+    @Environment(FileAccessStore.self) private var fileAccessStore
+
+    @State private var scan: DuplicateScanResult?
+    @State private var scanning = false
+    /// groupID → path of the file to keep; absent means "first file (path
+    /// order)", the `photo_cleanup.py` default.
+    @State private var keepers: [String: String] = [:]
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 16) {
+            Text(Feature.duplicates.title).font(.title2)
+
+            sourceSection
+
+            if scanning {
+                ProgressView("Analisi in corso…")
+            }
+
+            if let scan, !scanning {
+                scanSummary(scan)
+                if !scan.skipped.isEmpty {
+                    Text("\(scan.skipped.count) file ignorati per errori di lettura (vedi Registro).")
+                        .font(.caption)
+                        .foregroundStyle(.secondary)
+                }
+                groupsSection(scan)
+                flowSection(scan)
+            }
+
+            Spacer(minLength: 0)
+        }
+        .padding(24)
+        .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .top)
+        .navigationTitle(Feature.duplicates.title)
+    }
+
+    // Sorgente + stato di autorizzazione, via the shared security-scoped slot.
+    @ViewBuilder
+    private var sourceSection: some View {
+        VStack(alignment: .leading, spacing: 8) {
+            HStack(alignment: .top) {
+                if let url = fileAccessStore.url(for: .sourceDirectory),
+                   fileAccessStore.status(for: .sourceDirectory) == .authorized {
+                    VStack(alignment: .leading) {
+                        Text("Cartella sorgente")
+                        Text(url.path).font(.caption).foregroundStyle(.secondary).lineLimit(1)
+                            .truncationMode(.middle).help(url.path)
+                    }
+                } else {
+                    Text("Cartella sorgente: \(authorizationText)")
+                }
+                Spacer()
+                Button("Cambia") { fileAccessStore.select(.sourceDirectory) }
+            }
+            if ready, let url = fileAccessStore.url(for: .sourceDirectory) {
+                Button("Analizza") { analyze(url) }
+                    .buttonStyle(.borderedProminent)
+            }
+        }
+    }
+
+    private var ready: Bool {
+        fileAccessStore.status(for: .sourceDirectory) == .authorized
+            && fileAccessStore.url(for: .sourceDirectory) != nil
+    }
+
+    private var authorizationText: String {
+        switch fileAccessStore.status(for: .sourceDirectory) {
+        case .missing: "nessuna cartella selezionata"
+        case .stale: "cartella non più raggiungibile: risedila"
+        case .unavailable: "autorizzazione non disponibile: risedi la cartella"
+        case .authorized: "autorizzata"
+        }
+    }
+
+    // Read-only discovery; the security scope brackets the whole scan.
+    // The scan itself runs off the main actor so the progress view stays
+    // responsive; only the @State updates and the scope close hop back.
+    private func analyze(_ root: URL) {
+        fileAccessStore.refresh(.sourceDirectory)
+        guard fileAccessStore.openAccessForOperation(slots: [.sourceDirectory]) else {
+            logStore.log("Ricerca duplicati annullata: cartella sorgente non autorizzata.")
+            return
+        }
+        scanning = true
+        keepers = [:]
+        Task {
+            let result = await DuplicateScanner(log: { logStore.log($0) })
+                .scan(root: root)
+            await MainActor.run {
+                fileAccessStore.closeAccess(to: .sourceDirectory)
+                self.scan = result
+                self.scanning = false
+            }
+        }
+    }
+
+    @ViewBuilder
+    private func scanSummary(_ scan: DuplicateScanResult) -> some View {
+        let worth = scan.groupsWorthReviewing
+        if worth.isEmpty {
+            Label("Nessun duplicato trovato tra \(scan.files.count) file.", systemImage: "checkmark.circle")
+                .foregroundStyle(.secondary)
+        } else {
+            Text("\(worth.count) gruppi, \(worth.flatMap(\.files).count - worth.count) copie extra da rivedere.")
+                .foregroundStyle(.secondary)
+        }
+    }
+
+    /// Per group: the identical copies, each row selectable as the keeper
+    /// (default: first file in path order, the `photo_cleanup.py` default).
+    /// Everything else in the group is what the preview will move.
+    @ViewBuilder
+    private func groupsSection(_ scan: DuplicateScanResult) -> some View {
+        VStack(alignment: .leading, spacing: 8) {
+            Text("Gruppi di duplicati").font(.headline)
+            ForEach(scan.groupsWorthReviewing) { group in
+                VStack(alignment: .leading, spacing: 4) {
+                    Text("Hash \(group.files[0].hashShort) · \(group.files.count) copie")
+                        .font(.caption.weight(.semibold))
+                        .foregroundStyle(.secondary)
+                    ForEach(group.files) { file in
+                        let isKeeper = keeperPath(for: group) == file.url.path
+                        Button {
+                            keepers[group.id] = file.url.path
+                        } label: {
+                            HStack(spacing: 8) {
+                                Image(systemName: isKeeper ? "checkmark.circle.fill" : "circle")
+                                    .foregroundStyle(isKeeper ? Color.green : Color.secondary)
+                                Text(file.name).textSelection(.enabled)
+                                Text(file.directory.path)
+                                    .font(.caption)
+                                    .foregroundStyle(.secondary)
+                                    .lineLimit(1).truncationMode(.middle).help(file.directory.path)
+                                Spacer()
+                                if isKeeper {
+                                    Text("Mantiene")
+                                        .font(.caption)
+                                        .foregroundStyle(.green)
+                                }
+                            }
+                            .contentShape(Rectangle())
+                        }
+                        .buttonStyle(.plain)
+                    }
+                }
+            }
+        }
+    }
+
+    /// Resolves the group's keeper path: the user's choice, or the default
+    /// (first file in path order).
+    private func keeperPath(for group: DuplicateGroup) -> String {
+        keepers[group.id] ?? group.files[0].url.path
+    }
+
+    /// Shared preview → confirmation → results → log flow. The preview is
+    /// rebuilt from the current keeper choices; the runner refuses to
+    /// mutate until a matching, unconsumed confirmation is accepted.
+    @ViewBuilder
+    private func flowSection(_ scan: DuplicateScanResult) -> some View {
+        let root = fileAccessStore.url(for: .sourceDirectory)
+        if let root, !scan.groupsWorthReviewing.isEmpty {
+            let preview = OperationPreview(items: DuplicatePlan.movePlan(
+                scan: scan, root: root, keepers: keepers
+            ).map(OperationPreviewItem.init(from:)))
+            OperationFlowView(
+                title: "Conferma spostamenti",
+                preview: preview,
+                mutate: { items in
+                    try DuplicateMoveExecutor(log: { logStore.log($0) })
+                        .execute(items: items, plan: DuplicatePlan.movePlan(scan: scan, root: root, keepers: keepers))
+                }
+            )
+        }
+    }
+}
+
+extension OperationPreviewItem {
+    init(from move: DuplicateMoveItem) {
+        self.init(path: move.previewPath, action: "\(move.stepDescription) · \(move.note)")
     }
 }
 
