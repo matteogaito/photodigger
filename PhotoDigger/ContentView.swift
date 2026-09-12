@@ -86,6 +86,8 @@ struct ContentView: View {
                 LivePhotoView()
             case .feature(.duplicates):
                 DuplicatesView()
+            case .feature(.copyAndMark):
+                CopyAndMarkView()
             case .feature(let feature):
                 FeaturePlaceholder(feature: feature)
             case .log:
@@ -414,6 +416,102 @@ struct LivePhotoView: View {
                 return
             }
             self.inputs = found
+            self.destination = dest
+        }
+    }
+}
+
+// MARK: - Copy/mark workflow
+
+/// "Copy/mark": recursive scan of one authorized source, capture-date
+/// resolution through the shared ExifTool client (with the script's
+/// file-date fallback), then a preview of the collision-safe copies into
+/// the authorized destination (photos become `YYYY-MM-DD_identifier.EXT`,
+/// videos keep their original name) plus the terminal `.copied` mark that
+/// is applied to each source only after all of its copies succeed. The
+/// recopy toggle re-processes inputs already marked `.copied`, mirroring
+/// the script's `--recopy`.
+struct CopyAndMarkView: View {
+    @Environment(FileAccessStore.self) private var fileAccessStore
+    @Environment(LogStore.self) private var logStore
+    @Environment(ExifToolEngine.self) private var engine
+
+    @State private var scan: CopyMarkScanResult?
+    @State private var destination: URL?
+    @State private var recopy = false
+    @State private var isScanning = false
+    @State private var scanError: String?
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 16) {
+            Text(Feature.copyAndMark.title).font(.title2)
+            MediaScopeSelection(authorized: { runScan() })
+            Toggle("Ricopia i file già marcati .copied", isOn: $recopy)
+                .font(.callout)
+            if isScanning {
+                ProgressView("Analisi in corso…")
+            }
+            if let error = scanError {
+                Text(error).foregroundStyle(.red)
+            }
+            if let scan, let destination, !scan.files.isEmpty {
+                // The plan is a pure derivation of the scan plus the visible
+                // recopy switch, so preview and mutation always agree.
+                let copies = CopyMarkPlan.copyItems(scan: scan, destinations: [destination])
+                let (marks, markCollisions) = CopyMarkPlan.markItems(scan: scan)
+                if !markCollisions.isEmpty {
+                    Text("Nomi già presenti, marcatura saltata: \(markCollisions.joined(separator: ", "))")
+                        .font(.caption)
+                        .foregroundStyle(.orange)
+                }
+                OperationFlowView(
+                    title: "Copy/mark",
+                    preview: OperationPreview(items: copies.map(\.previewItem) + marks.map(\.previewItem)),
+                    mutate: { items in
+                        try CopyMarkExecutor(log: { logStore.log($0) })
+                            .execute(items: items, copies: copies, marks: marks)
+                    }
+                )
+            } else if !isScanning, scanError == nil, scopesReady {
+                Text("Seleziona le cartelle sorgente e destinazione, poi avvia l'analisi.")
+                    .foregroundStyle(.secondary)
+            }
+            Spacer(minLength: 0)
+        }
+        .padding(24)
+        .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .top)
+        .navigationTitle(Feature.copyAndMark.title)
+        .task { fileAccessStore.restoreAll() }
+    }
+
+    private var scopesReady: Bool {
+        fileAccessStore.status(for: .sourceDirectory) == .authorized
+            && fileAccessStore.status(for: .destinationDirectory) == .authorized
+    }
+
+    private func runScan() {
+        guard let source = fileAccessStore.url(for: .sourceDirectory),
+              let dest = fileAccessStore.url(for: .destinationDirectory) else {
+            logStore.log("Analisi annullata: cartelle non autorizzate.")
+            return
+        }
+        guard fileAccessStore.openAccessForOperation(slots: [.sourceDirectory, .destinationDirectory]) else {
+            logStore.log("Analisi annullata: autorizzazioni non disponibili.")
+            return
+        }
+        isScanning = true
+        scanError = nil
+        Task { [engine, logStore] in
+            let scanner = CopyMarkScanner(dateResolver: engine, log: { logStore.log($0) })
+            let found = await scanner.scan(root: source, recopy: recopy)
+            self.isScanning = false
+            guard !found.files.isEmpty else {
+                self.scanError = recopy
+                    ? "Nessun file (RAW/JPG/video o .copied) trovato nella cartella sorgente."
+                    : "Nessun file (RAW/JPG/video) trovato nella cartella sorgente."
+                return
+            }
+            self.scan = found
             self.destination = dest
         }
     }

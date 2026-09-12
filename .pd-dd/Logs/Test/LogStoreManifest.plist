@@ -6,11 +6,38 @@
 	<integer>12</integer>
 	<key>logs</key>
 	<dict>
-		<key>2792E32E-3709-4056-87A4-F115188EEA2B</key>
+		<key>6E9581B3-081F-4200-85C5-6755B585F491</key>
 		<dict>
 			<key>auxiliaryLogUniqueIdentifier</key>
-			<string>F7B073E1-DBFC-48AC-ACA6-257A01F657DF</string>
+			<string>65A48CDA-808D-4454-8100-A38715D325D5</string>
 			<key>auxiliaryObservable</key>
+			<dict>
+				<key>highLevelStatus</key>
+				<string>E</string>
+				<key>totalNumberOfAnalyzerIssues</key>
+				<integer>0</integer>
+				<key>totalNumberOfErrors</key>
+				<integer>58</integer>
+				<key>totalNumberOfTestFailures</key>
+				<integer>0</integer>
+				<key>totalNumberOfWarnings</key>
+				<integer>0</integer>
+			</dict>
+			<key>className</key>
+			<string>IDESchemeActionsInvocationRecord</string>
+			<key>documentTypeString</key>
+			<string>&lt;nil&gt;</string>
+			<key>domainType</key>
+			<string>com.apple.dt.unit.cocoaUnitTest</string>
+			<key>fileName</key>
+			<string>Test-PhotoDigger-2026.09.12_03-53-50-+0200.xcresult</string>
+			<key>hasAuxiliaryLog</key>
+			<true/>
+			<key>hasCoverageData</key>
+			<true/>
+			<key>hasPrimaryLog</key>
+			<true/>
+			<key>primaryObservable</key>
 			<dict>
 				<key>highLevelStatus</key>
 				<string>E</string>
@@ -23,33 +50,6 @@
 				<key>totalNumberOfWarnings</key>
 				<integer>0</integer>
 			</dict>
-			<key>className</key>
-			<string>IDESchemeActionsInvocationRecord</string>
-			<key>documentTypeString</key>
-			<string>&lt;nil&gt;</string>
-			<key>domainType</key>
-			<string>com.apple.dt.unit.cocoaUnitTest</string>
-			<key>fileName</key>
-			<string>Test-PhotoDigger-2026.09.12_01-39-23-+0200.xcresult</string>
-			<key>hasAuxiliaryLog</key>
-			<true/>
-			<key>hasCoverageData</key>
-			<true/>
-			<key>hasPrimaryLog</key>
-			<true/>
-			<key>primaryObservable</key>
-			<dict>
-				<key>highLevelStatus</key>
-				<string>E</string>
-				<key>totalNumberOfAnalyzerIssues</key>
-				<integer>0</integer>
-				<key>totalNumberOfErrors</key>
-				<integer>54</integer>
-				<key>totalNumberOfTestFailures</key>
-				<integer>0</integer>
-				<key>totalNumberOfWarnings</key>
-				<integer>0</integer>
-			</dict>
 			<key>schemeIdentifier-containerName</key>
 			<string>PhotoDigger project</string>
 			<key>schemeIdentifier-schemeName</key>
@@ -59,135 +59,13 @@
 			<key>signature</key>
 			<string>Test PhotoDigger</string>
 			<key>timeStartedRecording</key>
-			<real>810862763.94861603</real>
+			<real>810870830.47652805</real>
 			<key>timeStoppedRecording</key>
-			<real>810862768.91833496</real>
+			<real>810870833.45604098</real>
 			<key>title</key>
 			<string>Test PhotoDigger</string>
 			<key>uniqueIdentifier</key>
-			<string>2792E32E-3709-4056-87A4-F115188EEA2B</string>
-		</dict>
-		<key>3A366E56-6150-4188-B5F6-5086A2363C02</key>
-		<dict>
-			<key>auxiliaryLogUniqueIdentifier</key>
-			<string>CD81129F-12BE-4B96-B881-8C069012F53C</string>
-			<key>auxiliaryObservable</key>
-			<dict>
-				<key>highLevelStatus</key>
-				<string>E</string>
-				<key>totalNumberOfAnalyzerIssues</key>
-				<integer>0</integer>
-				<key>totalNumberOfErrors</key>
-				<integer>56</integer>
-				<key>totalNumberOfTestFailures</key>
-				<integer>0</integer>
-				<key>totalNumberOfWarnings</key>
-				<integer>0</integer>
-			</dict>
-			<key>className</key>
-			<string>IDESchemeActionsInvocationRecord</string>
-			<key>documentTypeString</key>
-			<string>&lt;nil&gt;</string>
-			<key>domainType</key>
-			<string>com.apple.dt.unit.cocoaUnitTest</string>
-			<key>fileName</key>
-			<string>Test-PhotoDigger-2026.09.12_01-39-52-+0200.xcresult</string>
-			<key>hasAuxiliaryLog</key>
-			<true/>
-			<key>hasCoverageData</key>
-			<true/>
-			<key>hasPrimaryLog</key>
-			<true/>
-			<key>primaryObservable</key>
-			<dict>
-				<key>highLevelStatus</key>
-				<string>E</string>
-				<key>totalNumberOfAnalyzerIssues</key>
-				<integer>0</integer>
-				<key>totalNumberOfErrors</key>
-				<integer>54</integer>
-				<key>totalNumberOfTestFailures</key>
-				<integer>0</integer>
-				<key>totalNumberOfWarnings</key>
-				<integer>0</integer>
-			</dict>
-			<key>schemeIdentifier-containerName</key>
-			<string>PhotoDigger project</string>
-			<key>schemeIdentifier-schemeName</key>
-			<string>PhotoDigger</string>
-			<key>schemeIdentifier-sharedScheme</key>
-			<integer>1</integer>
-			<key>signature</key>
-			<string>Test PhotoDigger</string>
-			<key>timeStartedRecording</key>
-			<real>810862792.51060295</real>
-			<key>timeStoppedRecording</key>
-			<real>810862794.28836501</real>
-			<key>title</key>
-			<string>Test PhotoDigger</string>
-			<key>uniqueIdentifier</key>
-			<string>3A366E56-6150-4188-B5F6-5086A2363C02</string>
-		</dict>
-		<key>63BC23B0-F661-479B-BD13-23532B60DFDE</key>
-		<dict>
-			<key>auxiliaryLogUniqueIdentifier</key>
-			<string>EBE120BF-83BD-4E98-AACC-634491058F2B</string>
-			<key>auxiliaryObservable</key>
-			<dict>
-				<key>highLevelStatus</key>
-				<string>E</string>
-				<key>totalNumberOfAnalyzerIssues</key>
-				<integer>0</integer>
-				<key>totalNumberOfErrors</key>
-				<integer>6</integer>
-				<key>totalNumberOfTestFailures</key>
-				<integer>0</integer>
-				<key>totalNumberOfWarnings</key>
-				<integer>3</integer>
-			</dict>
-			<key>className</key>
-			<string>IDESchemeActionsInvocationRecord</string>
-			<key>documentTypeString</key>
-			<string>&lt;nil&gt;</string>
-			<key>domainType</key>
-			<string>com.apple.dt.unit.cocoaUnitTest</string>
-			<key>fileName</key>
-			<string>Test-PhotoDigger-2026.09.12_01-38-51-+0200.xcresult</string>
-			<key>hasAuxiliaryLog</key>
-			<true/>
-			<key>hasCoverageData</key>
-			<true/>
-			<key>hasPrimaryLog</key>
-			<true/>
-			<key>primaryObservable</key>
-			<dict>
-				<key>highLevelStatus</key>
-				<string>E</string>
-				<key>totalNumberOfAnalyzerIssues</key>
-				<integer>0</integer>
-				<key>totalNumberOfErrors</key>
-				<integer>3</integer>
-				<key>totalNumberOfTestFailures</key>
-				<integer>0</integer>
-				<key>totalNumberOfWarnings</key>
-				<integer>3</integer>
-			</dict>
-			<key>schemeIdentifier-containerName</key>
-			<string>PhotoDigger project</string>
-			<key>schemeIdentifier-schemeName</key>
-			<string>PhotoDigger</string>
-			<key>schemeIdentifier-sharedScheme</key>
-			<integer>1</integer>
-			<key>signature</key>
-			<string>Test PhotoDigger</string>
-			<key>timeStartedRecording</key>
-			<real>810862731.46992695</real>
-			<key>timeStoppedRecording</key>
-			<real>810862733.45694101</real>
-			<key>title</key>
-			<string>Test PhotoDigger</string>
-			<key>uniqueIdentifier</key>
-			<string>63BC23B0-F661-479B-BD13-23532B60DFDE</string>
+			<string>6E9581B3-081F-4200-85C5-6755B585F491</string>
 		</dict>
 	</dict>
 </dict>

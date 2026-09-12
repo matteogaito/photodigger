@@ -1,19 +1,11 @@
 import Foundation
-let dir = FileManager.default.temporaryDirectory.appendingPathComponent("pd-probe-\(UUID().uuidString)", isDirectory: true)
-try! FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
-let f = dir.appendingPathComponent("x")
-try! Data("hi".utf8).write(to: f)
-do {
-    let data = try f.bookmarkData(options: [], includingResourceValuesForKeys: nil, relativeTo: nil)
-    print("bookmarkData OK, bytes:", data.count)
-    var stale = false
-    do {
-        let url = try URL(resolvingBookmarkData: data, options: [], relativeTo: nil, bookmarkDataIsStale: &stale)
-        print("resolve OK:", url.path, "exists:", FileManager.default.fileExists(atPath: url.path))
-    } catch {
-        print("resolve FAILED:", error)
-    }
-} catch {
-    print("bookmarkData FAILED:", error)
-}
-try? FileManager.default.removeItem(at: dir)
+let t = FileManager.default.temporaryDirectory
+print("temp:", t.path)
+print("resolved:", t.resolvingSymlinksInPath().path)
+let p = t.appendingPathComponent("probe-does-not-exist")
+print("resolved nested (absent):", p.resolvingSymlinksInPath().path)
+try? FileManager.default.createDirectory(at: p, withIntermediateDirectories: true)
+print("resolved nested (present):", p.resolvingSymlinksInPath().path)
+let f = p.appendingPathComponent("x.raw")
+try? Data([1]).write(to: f)
+print("resolved file:", f.resolvingSymlinksInPath().path)
