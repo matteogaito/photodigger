@@ -1,7 +1,8 @@
 # PhotoDigger
 
-App macOS (SwiftUI) che porta i workflow dei legacy script `photodigger.py`,
-`get_selected.py` e `remove_copied.sh` in un'unica interfaccia sandboxed,
+App macOS (SwiftUI) che porta i workflow dei legacy script
+`legacy/photodigger.py`, `legacy/get_selected.py` e
+`legacy/remove_copied.sh` in un'unica interfaccia sandboxed,
 con Anteprima → Conferma obbligatoria prima di qualsiasi modifica.
 
 ## Requisiti
@@ -18,16 +19,20 @@ Con Xcode: apri `PhotoDigger.xcodeproj` e premi Run (scheme `PhotoDigger`).
 Da riga di comando:
 
 ```sh
-# build
-xcodebuild -project PhotoDigger.xcodeproj -scheme PhotoDigger \
-  -configuration Release -derivedDataPath .build
+# build Debug
+make
 # avvio
-open .build/Build/Products/Release/PhotoDigger.app
+open .build/Build/Products/Debug/PhotoDigger.app
 
 # test (XCTest + Swift Testing)
 xcodebuild test -project PhotoDigger.xcodeproj -scheme PhotoDigger \
   -destination 'platform=macOS'
 ```
+
+## Versioni precedenti
+
+Le implementazioni Python e shell precedenti all'app SwiftUI sono conservate
+in `legacy/` insieme ai relativi requisiti e file di esempio.
 
 ## Le sette lavorazioni
 
